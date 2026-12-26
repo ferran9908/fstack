@@ -1,13 +1,34 @@
 # fstack
 
-Personal agent skills for Claude Code, Codex, and Antigravity. Invoke any skill
-by its trigger phrase — no manual slash command required.
+Personal agent skill pack for Claude Code, Codex, Antigravity, and T3 Code.
+Built for multi-machine development across Macs and remote VMs, with zero
+personal tooling committed to project repositories.
+
+Draws from [`tstack`](https://github.com/t3dotgg/tstack) (natural keyword
+triggers, concise execution playbooks) and
+[`pstack`](https://github.com/backnotprop/pstack) (engineering discipline,
+cross-harness `SKILL.md` + `agents/openai.yaml` packaging).
 
 ## Skills
 
-| Skill | Say | What it does |
-| --- | --- | --- |
-| `offload` | `"offload"`, `"remote compute"`, `"run remote"`, `"use boat"` | Runs CPU/memory-heavy tests, typechecks, builds, and checks on remote compute with warm stop/resume pools, cache reuse, affected-first checks, and budget guards. Provider-agnostic (`boat`, `ssh`, `local`). |
+| Skill | Say | What it does | Docs |
+| --- | --- | --- | --- |
+| [`offload`](skills/offload/SKILL.md) | `"offload"`, `"remote compute"`, `"run remote"`, `"use boat"` | Runs CPU/memory-heavy tests, typechecks, lint, builds, and checks on your configured compute provider (`boat`, `ssh`, or `local`) with warm stop/resume pools, cache preservation, affected-first checks, and budget/secret guards. | [README](skills/offload/README.md) |
+
+## How keyword triggers work
+
+You do not need to memorize slash commands. Mention a skill's trigger phrase in
+your normal prompt (for example, `"fix the flaky test and offload checks"`), and
+your harness loads the matching `SKILL.md` automatically.
+
+For skills you want active on every thread on a specific machine (like
+`offload` on a 16 GB laptop), add a one-line pointer to that machine's global
+instructions (`~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`) — never to a
+project's `AGENTS.md`:
+
+```md
+For CPU/memory-heavy tests, typechecks, lint, builds, and full checks, use the `offload` skill.
+```
 
 ## Install on any machine or VM
 
@@ -24,59 +45,33 @@ git clone https://github.com/ferran9908/fstack.git ~/workspace/fstack
 ~/workspace/fstack/install.sh
 ```
 
-`install.sh` installs skills into `~/.agents/skills/`, symlinks them into
-`~/.claude/skills/` and `~/.codex/skills/`, and creates a starter config at
-`~/.config/fstack/offload.conf` if one does not exist.
+`install.sh` copies every skill into `~/.agents/skills/`, symlinks them into
+`~/.claude/skills/` and `~/.codex/skills/`, marks bundled scripts executable,
+and initializes starter configs in `~/.config/fstack/` without overwriting
+existing ones.
 
-## Configure your compute provider
+## Machine-local configuration
 
-Edit `~/.config/fstack/offload.conf` on each machine (kept outside every repo):
+Personal settings (compute provider, SSH hosts, model preferences, budget caps)
+live in `~/.config/fstack/*.conf` on each machine, never inside `fstack` or any
+project repository. That keeps the skills reproducible across every laptop and
+VM while letting each host pick its own backend.
 
-```sh
-# Switch providers anytime by changing this single line: boat | ssh | local
-PROVIDER=boat
+## Adding a skill to `fstack`
 
-# Boat.dev ($20/mo friendly defaults)
-BOAT_POOL_SIZE=3
-BOAT_IDLE_STOP_SECS=600
-BOAT_TTL_SECS=1800
-BOAT_LIGHT_TYPE=small
-BOAT_HEAVY_TYPE=default
-BOAT_MAX_STEAL=25
+Each skill is self-contained under `skills/<name>/`:
 
-# Or switch to any SSH dev box:
-# PROVIDER=ssh
-# SSH_HOST=my-devbox
-# SSH_WORK_ROOT=/tmp/offload-work
+```text
+skills/<name>/
+├── SKILL.md            # YAML frontmatter (name + keyword-trigger description) and playbook
+├── README.md           # Optional setup, config keys, and examples
+├── agents/
+│   └── openai.yaml     # Display metadata and default prompt for Codex / OpenAI harnesses
+└── scripts/            # Optional self-contained helper scripts (executable)
 ```
 
-### One-time Boat setup on a new machine
-
-```sh
-curl -fsSL https://boat.dev/install | sh
-boat onboard
-~/.agents/skills/offload/scripts/offload-pool init
-```
-
-`offload-pool init` runs `boat billing extra-starts fail` so runaway scripts can
-never charge extra-start fees to your wallet.
-
-## Make it automatic on a machine
-
-To make agents always offload heavy commands without even typing `"offload"`,
-add one line to your machine's global agent instructions (`~/.claude/CLAUDE.md`
-or `~/.codex/AGENTS.md`):
-
-```md
-For CPU/memory-heavy tests, typechecks, lint, builds, and full checks, use the `offload` skill.
-```
-
-## Adding a new provider
-
-Drop a new file under `skills/offload/scripts/providers/<name>.sh` implementing:
-`provider_init`, `provider_status`, `provider_run`, `provider_stop_all`,
-`provider_delete_all`, and `provider_refresh`. Then set `PROVIDER=<name>` in
-`~/.config/fstack/offload.conf`.
+Keep skills short, deterministic, and harness-agnostic (use T3 Code MCP tools
+when present; fall back cleanly to standard CLIs when outside T3 Code).
 
 ## License
 
