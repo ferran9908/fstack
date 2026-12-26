@@ -48,6 +48,28 @@ offload_load_config() {
   export BOAT_NO_UPDATE=1
 }
 
+offload_https_clone_url() {
+  local url="$1"
+  case "$url" in
+    https://*|http://*)
+      printf '%s\n' "$url"
+      ;;
+    ssh://git@*/*)
+      local rest="${url#ssh://git@}"
+      printf 'https://%s\n' "$rest"
+      ;;
+    git@*:*/*)
+      local host="${url#git@}"
+      host="${host%%:*}"
+      local path="${url#*:}"
+      printf 'https://%s/%s\n' "$host" "$path"
+      ;;
+    *)
+      printf '%s\n' "$url"
+      ;;
+  esac
+}
+
 offload_repo_info() {
   REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     echo "offload: must be run inside a git repository" >&2
@@ -55,10 +77,23 @@ offload_repo_info() {
   }
   REPO_PREFIX="$(git rev-parse --show-prefix 2>/dev/null || true)"
   REPO_REMOTE_URL="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
+  REPO_CLONE_URL="$(offload_https_clone_url "$REPO_REMOTE_URL")"
 
-  local name slug_hash
-  name="$(basename "$REPO_ROOT" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//')"
-  slug_hash="$(printf '%s' "${REPO_REMOTE_URL:-$REPO_ROOT}" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest()[:8])')"
+  local common_dir raw_name canonical_id name slug_hash
+  common_dir="$(cd "$REPO_ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .git)" && pwd)"
+
+  if [ -n "$REPO_CLONE_URL" ]; then
+    raw_name="${REPO_CLONE_URL##*/}"
+    raw_name="${raw_name%.git}"
+    canonical_id="$(printf '%s' "${REPO_CLONE_URL%.git}" | tr '[:upper:]' '[:lower:]')"
+  else
+    raw_name="$(basename "$(dirname "$common_dir")")"
+    canonical_id="$common_dir"
+  fi
+  [ -n "$raw_name" ] || raw_name="$(basename "$REPO_ROOT")"
+
+  name="$(printf '%s' "$raw_name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//')"
+  slug_hash="$(printf '%s' "$canonical_id" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.read().encode()).hexdigest()[:8])')"
   REPO_SLUG="${name:-repo}-${slug_hash}"
 
   if git -C "$REPO_ROOT" rev-parse --verify --quiet origin/main >/dev/null 2>&1; then

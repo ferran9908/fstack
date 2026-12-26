@@ -16,7 +16,7 @@ All scripts live in `scripts/` (installed at `~/.agents/skills/offload/scripts/`
 | Command | Purpose |
 | --- | --- |
 | `offload-run [--tier light\|heavy] [--postgres] [--provider NAME] -- <cmd...>` | Syncs the current git worktree (committed + uncommitted + untracked non-ignored files) and runs `<cmd...>` on the configured provider. |
-| `offload-check [--affected\|--full] [--provider NAME]` | Default `--affected` runs format/lint on the light tier and `pnpm check:affected` on the heavy tier (starting Postgres only when DB/server/shared changed). `--full` runs the full suite once before opening/updating a PR. |
+| `offload-check [--affected\|--full] [--provider NAME]` | Default `--affected` runs format, lint, and `pnpm check:affected` on a single heavy (8 GB) VM (starting Postgres only when DB/server/shared changed). `--full` runs static checks (`format:check`, `lint`, `typecheck`, `build`) and tests (concurrency-capped to `nproc/2`) in parallel across two heavy VMs once before opening/updating a PR. |
 | `offload-pool <init\|status\|stop\|refresh\|delete> [--provider NAME]` | Manages warm pools, enforces provider budget guards, shows status/billing, stops idle VMs, or fast-forwards warm VMs to latest `origin/main`. |
 
 ## Configuration (`~/.config/fstack/offload.conf`)
@@ -31,8 +31,8 @@ PROVIDER=boat
 BOAT_POOL_SIZE=3          # max warm VMs (1 light + up to 2 heavy)
 BOAT_IDLE_STOP_SECS=600   # auto-`boat stop` after 10 min idle ($0/hr, disk kept 14 days)
 BOAT_TTL_SECS=1800        # hard 30-minute safety cap
-BOAT_LIGHT_TYPE=small     # $0.018/hr (lint, format, single-file tests)
-BOAT_HEAVY_TYPE=default   # $0.036/hr (typecheck, builds, test suites, db/server)
+BOAT_LIGHT_TYPE=small     # $0.018/hr (4 GB: format:check, single-file tests)
+BOAT_HEAVY_TYPE=default   # $0.036/hr (8 GB: type-aware lint, typecheck, builds, test suites, db/server)
 BOAT_MAX_STEAL=25         # drop noisy-neighbor VMs once on creation
 
 # Generic SSH dev box (used when PROVIDER=ssh)

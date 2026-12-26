@@ -35,10 +35,11 @@ files are synced automatically — no commit required):
   ```sh
   scripts/offload-run [--tier light|heavy] [--postgres] [--provider boat|ssh|local] -- <command...>
   ```
-  - Use `--tier light` for single test files, `lint`, and `format:check` (routes
-    to half-price `small` VMs on Boat).
-  - Use `--tier heavy` (default) for multi-file test suites, `typecheck`,
-    `build`, and DB/server tests.
+  - Use `--tier light` for `format:check` and lightweight single-file unit
+    tests (routes to half-price 4 GB `small` VMs on Boat).
+  - Use `--tier heavy` (default) for type-aware repo-wide `lint` (e.g.
+    `oxlint-tsgolint`), multi-file test suites, `typecheck`, `build`, and
+    DB/server tests (routes to 8 GB `default` VMs on Boat).
   - Pass `--postgres` only when the command needs a local Postgres container
     (e.g. `@zeke/db` or `@zeke/server` tests). Never start Postgres for
     frontend/unit runs.
@@ -65,8 +66,10 @@ files are synced automatically — no commit required):
 2. **Iterate with targeted commands and `offload-check` (affected-only).** Run
    `offload-check --full` only once before pushing/opening a PR — never after
    every small edit.
-3. **Use `--tier light` whenever possible** (single test files, format, lint)
-   to cut VM cost in half.
+3. **Use `--tier light` for lightweight jobs** (Prettier `format:check`,
+   single-file unit tests) to cut VM cost in half; keep type-aware `lint`,
+   `typecheck`, builds, and multi-file test suites on `--tier heavy` (8 GB) so
+   they don't OOM.
 4. **Stop the pool when wrapping up a long session** (`scripts/offload-pool stop`)
    instead of waiting for the idle timer.
 5. **Never send secrets to remote compute.** The scripts refuse secret-like

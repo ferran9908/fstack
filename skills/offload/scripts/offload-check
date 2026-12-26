@@ -55,8 +55,24 @@ sys.exit(0 if sys.argv[2] in d.get("scripts", {}) else 1)
 ' "${REPO_ROOT}/package.json" "$name"
 }
 
+# Build a command for a package.json script that caps turbo --concurrency to
+# max(2, nproc/2) on the execution host so 4-vCPU VMs are not CPU-starved.
+remote_script_cmd() {
+  local name="$1"
+  python3 -c '
+import json, re, sys
+pkg_path, script_name = sys.argv[1], sys.argv[2]
+s = json.load(open(pkg_path)).get("scripts", {}).get(script_name, "").strip()
+if s.startswith("turbo run "):
+    cleaned = re.sub(r"\s+--concurrency(?:=|\s+)\S+", "", s)
+    print(f"c=$(( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) / 2 )); if [ \"$c\" -lt 2 ]; then c=2; fi; pnpm exec {cleaned} --concurrency=\"$c\"")
+else:
+    print(f"pnpm {script_name}")
+' "${REPO_ROOT}/package.json" "$name"
+}
+
 if [ "$MODE" = "full" ]; then
-  echo "offload-check: running FULL check (parallel light + heavy)..." >&2
+  echo "offload-check: running FULL check (parallel static + test lanes on heavy VMs)..." >&2
   if has_script "check"; then
     NEED_PG=0
     [ -f "${REPO_ROOT}/docker-compose.yml" ] && NEED_PG=1
@@ -64,29 +80,35 @@ if [ "$MODE" = "full" ]; then
     [ "$NEED_PG" = "1" ] && PG_FLAG=(--postgres)
 
     if has_script "format:check" && has_script "lint" && has_script "typecheck" && has_script "test" && has_script "build"; then
-      # Split into 2 balanced lanes (light: format+lint, heavy: typecheck+test+build)
+      # Split into 2 heavy-tier lanes (both 8 GB RAM so type-aware linters never OOM):
+      #   Lane 1 (no Postgres): format:check + lint + typecheck + build
+      #   Lane 2 (with Postgres if needed): test (concurrency capped to nproc/2)
       TMP_LOG="$(mktemp -d "${TMPDIR:-/tmp}/fstack-check.XXXXXX")"
       trap 'rm -rf "$TMP_LOG"' EXIT
 
-      "${SCRIPTS_DIR}/offload-run" --tier light "${PFLAG[@]}" -- bash -lc "pnpm format:check && pnpm lint" >"${TMP_LOG}/light.log" 2>&1 &
-      pid_light=$!
-      "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- bash -lc "pnpm typecheck && pnpm test && pnpm build" >"${TMP_LOG}/heavy.log" 2>&1 &
-      pid_heavy=$!
+      TEST_CMD="$(remote_script_cmd "test")"
 
-      rc_light=0
-      rc_heavy=0
-      wait "$pid_light" || rc_light=$?
-      wait "$pid_heavy" || rc_heavy=$?
+      "${SCRIPTS_DIR}/offload-run" --tier heavy ${PFLAG[@]+"${PFLAG[@]}"} -- bash -lc "pnpm format:check && pnpm lint && pnpm typecheck && pnpm build" >"${TMP_LOG}/static.log" 2>&1 &
+      pid_static=$!
+      "${SCRIPTS_DIR}/offload-run" --tier heavy ${PG_FLAG[@]+"${PG_FLAG[@]}"} ${PFLAG[@]+"${PFLAG[@]}"} -- bash -lc "$TEST_CMD" >"${TMP_LOG}/test.log" 2>&1 &
+      pid_test=$!
 
-      echo "=== light lane (format + lint): exit ${rc_light} ==="
-      tail -n 40 "${TMP_LOG}/light.log"
-      echo "=== heavy lane (typecheck + test + build): exit ${rc_heavy} ==="
-      tail -n 80 "${TMP_LOG}/heavy.log"
+      rc_static=0
+      rc_test=0
+      wait "$pid_static" || rc_static=$?
+      wait "$pid_test" || rc_test=$?
 
-      [ "$rc_light" -eq 0 ] && [ "$rc_heavy" -eq 0 ]
-      exit $?
+      echo "=== static lane (format + lint + typecheck + build): exit ${rc_static} ==="
+      [ -f "${TMP_LOG}/static.log" ] && tail -n 60 "${TMP_LOG}/static.log"
+      echo "=== test lane: exit ${rc_test} ==="
+      [ -f "${TMP_LOG}/test.log" ] && tail -n 80 "${TMP_LOG}/test.log"
+
+      if [ "$rc_static" -ne 0 ] || [ "$rc_test" -ne 0 ]; then
+        exit 1
+      fi
+      exit 0
     fi
-    exec "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- pnpm check
+    exec "${SCRIPTS_DIR}/offload-run" --tier heavy ${PG_FLAG[@]+"${PG_FLAG[@]}"} ${PFLAG[@]+"${PFLAG[@]}"} -- pnpm check
   fi
 
   echo "offload-check: no root 'check' script in package.json; use offload-run <cmd> directly." >&2
@@ -116,31 +138,19 @@ PG_FLAG=()
 echo "offload-check: running AFFECTED check against ${REPO_BASE_REF} (postgres=${NEED_PG})..." >&2
 
 if has_script "check:affected"; then
-  TMP_LOG="$(mktemp -d "${TMPDIR:-/tmp}/fstack-check.XXXXXX")"
-  trap 'rm -rf "$TMP_LOG"' EXIT
+  # Single heavy VM (1 start, 8 GB RAM so type-aware linters never OOM)
+  AFFECTED_CMD="$(remote_script_cmd "check:affected")"
+  FULL_AFFECTED_CMD=""
+  if has_script "format:check"; then
+    FULL_AFFECTED_CMD="pnpm format:check"
+  fi
+  if has_script "lint"; then
+    FULL_AFFECTED_CMD="${FULL_AFFECTED_CMD:+${FULL_AFFECTED_CMD} && }pnpm lint"
+  fi
+  FULL_AFFECTED_CMD="${FULL_AFFECTED_CMD:+${FULL_AFFECTED_CMD} && }${AFFECTED_CMD}"
 
-  LIGHT_CMD="true"
-  has_script "format:check" && LIGHT_CMD="pnpm format:check"
-  has_script "lint" && LIGHT_CMD="${LIGHT_CMD} && pnpm lint"
-
-  "${SCRIPTS_DIR}/offload-run" --tier light "${PFLAG[@]}" -- bash -lc "$LIGHT_CMD" >"${TMP_LOG}/light.log" 2>&1 &
-  pid_light=$!
-  "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- pnpm check:affected >"${TMP_LOG}/heavy.log" 2>&1 &
-  pid_heavy=$!
-
-  rc_light=0
-  rc_heavy=0
-  wait "$pid_light" || rc_light=$?
-  wait "$pid_heavy" || rc_heavy=$?
-
-  echo "=== light lane (format + lint): exit ${rc_light} ==="
-  tail -n 30 "${TMP_LOG}/light.log"
-  echo "=== heavy lane (check:affected): exit ${rc_heavy} ==="
-  tail -n 60 "${TMP_LOG}/heavy.log"
-
-  [ "$rc_light" -eq 0 ] && [ "$rc_heavy" -eq 0 ]
-  exit $?
+  exec "${SCRIPTS_DIR}/offload-run" --tier heavy ${PG_FLAG[@]+"${PG_FLAG[@]}"} ${PFLAG[@]+"${PFLAG[@]}"} -- bash -lc "$FULL_AFFECTED_CMD"
 fi
 
 echo "offload-check: repo has no 'check:affected' script; falling back to --full." >&2
-exec "$0" --full "${PFLAG[@]}"
+exec "$0" --full ${PFLAG[@]+"${PFLAG[@]}"}
