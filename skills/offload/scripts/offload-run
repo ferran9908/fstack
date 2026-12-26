@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run any heavy command on the configured remote compute provider.
+# Usage: offload-run [--tier light|heavy] [--postgres] [--provider boat|ssh|local] [--] <command...>
+
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./common.sh
+source "${SCRIPTS_DIR}/common.sh"
+offload_load_config
+
+TIER="heavy"
+NEED_PG="0"
+PROVIDER_OVERRIDE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tier)
+      TIER="${2:?missing value for --tier}"
+      shift 2
+      ;;
+    --light)
+      TIER="light"
+      shift
+      ;;
+    --heavy)
+      TIER="heavy"
+      shift
+      ;;
+    --postgres|--pg)
+      NEED_PG="1"
+      shift
+      ;;
+    --provider)
+      PROVIDER_OVERRIDE="${2:?missing value for --provider}"
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: offload-run [--tier light|heavy] [--postgres] [--provider boat|ssh|local] [--] <command...>
+
+Options:
+  --tier light|heavy   light = small/half-rate VM (lint, format, single test)
+                       heavy = default VM (typecheck, build, test suites)
+  --postgres           ensure a local Postgres 18 container is running on 127.0.0.1:54320
+  --provider NAME      override PROVIDER from ~/.config/fstack/offload.conf
+EOF
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [ $# -eq 0 ]; then
+  echo "offload-run: missing command. See --help." >&2
+  exit 2
+fi
+
+if [ "$NEED_PG" = "0" ] && offload_needs_postgres_hint "$@"; then
+  NEED_PG="1"
+fi
+
+ACTIVE_PROVIDER="${PROVIDER_OVERRIDE:-$PROVIDER}"
+offload_load_provider "$ACTIVE_PROVIDER"
+provider_run "$TIER" "$NEED_PG" "$@"

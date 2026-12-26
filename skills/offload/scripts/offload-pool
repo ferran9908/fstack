@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Manage remote compute pool lifecycle and budget guards.
+# Usage: offload-pool <init|status|stop|refresh|delete> [--provider boat|ssh|local]
+
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./common.sh
+source "${SCRIPTS_DIR}/common.sh"
+offload_load_config
+
+ACTION="${1:-status}"
+shift || true
+
+PROVIDER_OVERRIDE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --provider)
+      PROVIDER_OVERRIDE="${2:?missing value for --provider}"
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: offload-pool <init|status|stop|refresh|delete> [--provider boat|ssh|local]
+
+  init     Verify provider auth and enforce credit/budget guards (e.g. boat extra-starts fail)
+  status   Show billing/budget and running/stopped pool VMs
+  stop     Stop all running pool VMs now ($0/hr while stopped, disk kept 14 days on Boat)
+  refresh  Fast-forward warm pool VMs to latest origin/main
+  delete   Permanently delete all pool VMs
+EOF
+      exit 0
+      ;;
+    *)
+      echo "offload-pool: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+ACTIVE_PROVIDER="${PROVIDER_OVERRIDE:-$PROVIDER}"
+offload_load_provider "$ACTIVE_PROVIDER"
+
+case "$ACTION" in
+  init)    provider_init ;;
+  status)  provider_status ;;
+  stop)    provider_stop_all ;;
+  refresh) provider_refresh ;;
+  delete)  provider_delete_all ;;
+  *)
+    echo "offload-pool: unknown action '${ACTION}' (use init|status|stop|refresh|delete)" >&2
+    exit 2
+    ;;
+esac

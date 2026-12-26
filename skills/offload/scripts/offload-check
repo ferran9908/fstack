@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Smart check runner: affected-only by default (fast & cheap), `--full` before opening a PR.
+# Usage: offload-check [--full] [--provider boat|ssh|local]
+
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./common.sh
+source "${SCRIPTS_DIR}/common.sh"
+offload_load_config
+
+MODE="affected"
+PROVIDER_OVERRIDE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --full)
+      MODE="full"
+      shift
+      ;;
+    --affected)
+      MODE="affected"
+      shift
+      ;;
+    --provider)
+      PROVIDER_OVERRIDE="${2:?missing value for --provider}"
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: offload-check [--affected|--full] [--provider boat|ssh|local]
+
+  --affected (default)  Checks only changed files and affected workspace packages.
+  --full                Runs the full repo check once right before pushing/opening a PR.
+EOF
+      exit 0
+      ;;
+    *)
+      echo "offload-check: unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+offload_repo_info
+PFLAG=()
+[ -n "$PROVIDER_OVERRIDE" ] && PFLAG=(--provider "$PROVIDER_OVERRIDE")
+
+has_script() {
+  local name="$1"
+  [ -f "${REPO_ROOT}/package.json" ] && python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if sys.argv[2] in d.get("scripts", {}) else 1)
+' "${REPO_ROOT}/package.json" "$name"
+}
+
+if [ "$MODE" = "full" ]; then
+  echo "offload-check: running FULL check (parallel light + heavy)..." >&2
+  if has_script "check"; then
+    NEED_PG=0
+    [ -f "${REPO_ROOT}/docker-compose.yml" ] && NEED_PG=1
+    PG_FLAG=()
+    [ "$NEED_PG" = "1" ] && PG_FLAG=(--postgres)
+
+    if has_script "format:check" && has_script "lint" && has_script "typecheck" && has_script "test" && has_script "build"; then
+      # Split into 2 balanced lanes (light: format+lint, heavy: typecheck+test+build)
+      TMP_LOG="$(mktemp -d "${TMPDIR:-/tmp}/fstack-check.XXXXXX")"
+      trap 'rm -rf "$TMP_LOG"' EXIT
+
+      "${SCRIPTS_DIR}/offload-run" --tier light "${PFLAG[@]}" -- bash -lc "pnpm format:check && pnpm lint" >"${TMP_LOG}/light.log" 2>&1 &
+      pid_light=$!
+      "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- bash -lc "pnpm typecheck && pnpm test && pnpm build" >"${TMP_LOG}/heavy.log" 2>&1 &
+      pid_heavy=$!
+
+      rc_light=0
+      rc_heavy=0
+      wait "$pid_light" || rc_light=$?
+      wait "$pid_heavy" || rc_heavy=$?
+
+      echo "=== light lane (format + lint): exit ${rc_light} ==="
+      tail -n 40 "${TMP_LOG}/light.log"
+      echo "=== heavy lane (typecheck + test + build): exit ${rc_heavy} ==="
+      tail -n 80 "${TMP_LOG}/heavy.log"
+
+      [ "$rc_light" -eq 0 ] && [ "$rc_heavy" -eq 0 ]
+      exit $?
+    fi
+    exec "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- pnpm check
+  fi
+
+  echo "offload-check: no root 'check' script in package.json; use offload-run <cmd> directly." >&2
+  exit 2
+fi
+
+# Affected-only mode
+CHANGED="$(
+  {
+    git -C "$REPO_ROOT" diff --name-only "$REPO_BASE_SHA"
+    git -C "$REPO_ROOT" ls-files --others --exclude-standard
+  } | sort -u
+)"
+
+if [ -z "$CHANGED" ]; then
+  echo "offload-check: no changed files relative to ${REPO_BASE_REF} (${REPO_BASE_SHA:0:8})."
+  exit 0
+fi
+
+NEED_PG=0
+if printf '%s\n' "$CHANGED" | grep -qE '^(packages/db|packages/shared|apps/server|package\.json|pnpm-lock\.yaml)'; then
+  [ -f "${REPO_ROOT}/docker-compose.yml" ] && NEED_PG=1
+fi
+PG_FLAG=()
+[ "$NEED_PG" = "1" ] && PG_FLAG=(--postgres)
+
+echo "offload-check: running AFFECTED check against ${REPO_BASE_REF} (postgres=${NEED_PG})..." >&2
+
+if has_script "check:affected"; then
+  TMP_LOG="$(mktemp -d "${TMPDIR:-/tmp}/fstack-check.XXXXXX")"
+  trap 'rm -rf "$TMP_LOG"' EXIT
+
+  LIGHT_CMD="true"
+  has_script "format:check" && LIGHT_CMD="pnpm format:check"
+  has_script "lint" && LIGHT_CMD="${LIGHT_CMD} && pnpm lint"
+
+  "${SCRIPTS_DIR}/offload-run" --tier light "${PFLAG[@]}" -- bash -lc "$LIGHT_CMD" >"${TMP_LOG}/light.log" 2>&1 &
+  pid_light=$!
+  "${SCRIPTS_DIR}/offload-run" --tier heavy "${PG_FLAG[@]}" "${PFLAG[@]}" -- pnpm check:affected >"${TMP_LOG}/heavy.log" 2>&1 &
+  pid_heavy=$!
+
+  rc_light=0
+  rc_heavy=0
+  wait "$pid_light" || rc_light=$?
+  wait "$pid_heavy" || rc_heavy=$?
+
+  echo "=== light lane (format + lint): exit ${rc_light} ==="
+  tail -n 30 "${TMP_LOG}/light.log"
+  echo "=== heavy lane (check:affected): exit ${rc_heavy} ==="
+  tail -n 60 "${TMP_LOG}/heavy.log"
+
+  [ "$rc_light" -eq 0 ] && [ "$rc_heavy" -eq 0 ]
+  exit $?
+fi
+
+echo "offload-check: repo has no 'check:affected' script; falling back to --full." >&2
+exec "$0" --full "${PFLAG[@]}"

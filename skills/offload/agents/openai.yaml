@@ -1,0 +1,4 @@
+interface:
+  display_name: "Offload"
+  short_description: "Run heavy tests, typechecks, and builds on budget-efficient remote compute"
+  default_prompt: "Use $offload to run heavy tests, typechecks, lint, and builds on my configured remote compute provider."
