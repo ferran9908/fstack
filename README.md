@@ -65,7 +65,8 @@ git clone https://github.com/ferran9908/fstack.git ~/workspace/fstack
 ```
 
 `install.sh` installs every skill into `~/.agents/skills/`, symlinks them into
-`~/.claude/skills/` and `~/.codex/skills/`, marks bundled scripts executable,
+`~/.claude/skills/`, `~/.codex/skills/`, `~/.cursor/skills/`, and
+`~/.gemini/config/skills/` (Antigravity), marks bundled scripts executable,
 and initializes starter configs in `~/.config/fstack/` without overwriting
 existing ones.
 

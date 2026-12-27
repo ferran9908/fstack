@@ -2,17 +2,20 @@
 set -euo pipefail
 
 # Install all fstack skills into ~/.agents/skills and symlink into
-# ~/.claude/skills and ~/.codex/skills so Claude Code, Codex, and Antigravity
+# ~/.claude/skills, ~/.codex/skills, ~/.cursor/skills, and
+# ~/.gemini/config/skills so Claude Code, Codex, Cursor, and Antigravity
 # all discover them automatically.
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
 CLAUDE_SKILLS_DIR="${HOME}/.claude/skills"
 CODEX_SKILLS_DIR="${HOME}/.codex/skills"
+CURSOR_SKILLS_DIR="${HOME}/.cursor/skills"
+ANTIGRAVITY_SKILLS_DIR="${HOME}/.gemini/config/skills"
 CONFIG_DIR="${HOME}/.config/fstack"
 CONFIG_FILE="${CONFIG_DIR}/offload.conf"
 
-mkdir -p "$AGENTS_SKILLS_DIR" "$CLAUDE_SKILLS_DIR" "$CODEX_SKILLS_DIR" "$CONFIG_DIR"
+mkdir -p "$AGENTS_SKILLS_DIR" "$CLAUDE_SKILLS_DIR" "$CODEX_SKILLS_DIR" "$CURSOR_SKILLS_DIR" "$ANTIGRAVITY_SKILLS_DIR" "$CONFIG_DIR"
 
 for skill_path in "$REPO_DIR"/skills/*; do
   [ -d "$skill_path" ] || continue
@@ -27,6 +30,8 @@ for skill_path in "$REPO_DIR"/skills/*; do
 
   ln -sfn "../../.agents/skills/${skill_name}" "${CLAUDE_SKILLS_DIR}/${skill_name}"
   ln -sfn "../../.agents/skills/${skill_name}" "${CODEX_SKILLS_DIR}/${skill_name}"
+  ln -sfn "../../.agents/skills/${skill_name}" "${CURSOR_SKILLS_DIR}/${skill_name}"
+  ln -sfn "../../../.agents/skills/${skill_name}" "${ANTIGRAVITY_SKILLS_DIR}/${skill_name}"
   echo "installed skill: ${skill_name}"
 done
 
