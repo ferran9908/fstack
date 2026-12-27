@@ -1,0 +1,4 @@
+interface:
+  display_name: "Catch Up"
+  short_description: "Audit an old thread: drop and settle if obsolete, or modernize and ELI5"
+  default_prompt: "Use $catch-up to check if this thread is still needed: drop and settle if obsolete, or check drift, modernize, and give me a 15-second summary."

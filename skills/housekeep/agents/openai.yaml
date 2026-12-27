@@ -1,0 +1,4 @@
+interface:
+  display_name: "Housekeep"
+  short_description: "Dry-run audit and safe cleanup of disk, worktrees, caches, and idle VMs"
+  default_prompt: "Use $housekeep to scan disk usage, stale worktrees, caches, and idle remote VMs, then report what can be safely reclaimed."

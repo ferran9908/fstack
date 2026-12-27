@@ -1,0 +1,4 @@
+interface:
+  display_name: "f-mode"
+  short_description: "Plain-word communication, verification-first rigor, and repo hygiene"
+  default_prompt: "Apply $f-mode: result first in plain words, verify every claim against live code, treat slowness as a bug, and respect safety gates."

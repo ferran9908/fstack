@@ -1,0 +1,4 @@
+interface:
+  display_name: "Council"
+  short_description: "Three-provider parallel review or strategic decision council"
+  default_prompt: "Use $council to get independent perspectives from three flagship models across three providers and synthesize the verdict."

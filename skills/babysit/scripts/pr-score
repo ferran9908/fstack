@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# One-shot PR status inspector: head SHA, mergeable state, check counts,
+# Greptile score on current HEAD, and unresolved review thread count.
+# Usage: pr-score [PR_NUMBER] [--repo owner/name]
+
+PR_NUM=""
+REPO_ARG=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|-R)
+      REPO_ARG=(-R "${2:?missing repo}")
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: pr-score [PR_NUMBER] [--repo owner/name]"
+      exit 0
+      ;;
+    *)
+      PR_NUM="$1"
+      shift
+      ;;
+  esac
+done
+
+VIEW_ARGS=(pr view)
+[ -n "$PR_NUM" ] && VIEW_ARGS+=("$PR_NUM")
+if [ ${#REPO_ARG[@]} -gt 0 ]; then
+  VIEW_ARGS+=("${REPO_ARG[@]}")
+fi
+
+JSON="$(gh "${VIEW_ARGS[@]}" --json number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeable,statusCheckRollup,comments,reviewThreads 2>/dev/null || \
+  gh "${VIEW_ARGS[@]}" --json number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeable,statusCheckRollup,comments)"
+
+python3 - <<'PY' "$JSON"
+import json, re, sys
+
+d = json.loads(sys.argv[1])
+head = d.get("headRefOid", "")
+short = head[:9]
+draft = " DRAFT" if d.get("isDraft") else ""
+print(f"PR #{d['number']} [{d['state']}{draft}]: {d['title']}")
+print(f"URL:    {d['url']}")
+print(f"Branch: {d['headRefName']} -> {d['baseRefName']}  head={short}  mergeable={d.get('mergeable', '?')}")
+
+checks = d.get("statusCheckRollup") or []
+passed = failed = pending = skipped = 0
+fail_names = []
+pend_names = []
+for c in checks:
+    name = c.get("name") or c.get("context") or "check"
+    st = (c.get("status") or c.get("state") or "").upper()
+    concl = (c.get("conclusion") or "").upper()
+    if st in ("IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED"):
+        pending += 1
+        pend_names.append(name)
+    elif concl in ("SUCCESS", "NEUTRAL") or st == "SUCCESS":
+        passed += 1
+    elif concl == "SKIPPED":
+        skipped += 1
+    else:
+        failed += 1
+        fail_names.append(f"{name}({concl or st})")
+print(f"Checks: {passed} passed, {failed} failed, {pending} pending, {skipped} skipped")
+if fail_names:
+    print("  Failed:  " + ", ".join(fail_names))
+if pend_names:
+    print("  Pending: " + ", ".join(pend_names))
+
+greptile = [
+    c for c in (d.get("comments") or [])
+    if "greptile" in ((c.get("author") or {}).get("login") or "").lower()
+]
+if greptile:
+    latest = greptile[-1]
+    body = latest.get("body") or ""
+    score_m = re.search(r"Confidence Score:\s*([0-5]/5)", body)
+    sha_m = re.search(r"/commit/([0-9a-f]{7,40})", body)
+    score = score_m.group(1) if score_m else "unknown"
+    rev_sha = sha_m.group(1) if sha_m else ""
+    if rev_sha and head.startswith(rev_sha[:7]):
+        fresh = "CURRENT HEAD"
+    else:
+        fresh = f"STALE (reviewed {rev_sha[:9] or '?'})"
+    print(f"Greptile: {score} [{fresh}]")
+else:
+    print("Greptile: none yet")
+
+threads = d.get("reviewThreads")
+if isinstance(threads, list):
+    unresolved = [t for t in threads if not t.get("isResolved")]
+    print(f"Threads: {len(unresolved)} unresolved / {len(threads)} total")
+PY

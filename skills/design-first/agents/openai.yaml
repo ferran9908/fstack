@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design First"
+  short_description: "Draw and approve UI designs in Paper before writing production code"
+  default_prompt: "Use $design-first to draw the flows in Paper (light and dark), call out open product decisions, and wait for my approval before writing code."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stack Lead"
+  short_description: "Orchestrate parallel builders, reviews, assembly, and stacked PRs"
+  default_prompt: "Use $stack-lead to orchestrate this multi-PR stack with parallel worktree builders, second-read reviews, offload checks, and bottom-up submission."

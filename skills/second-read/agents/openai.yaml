@@ -1,0 +1,4 @@
+interface:
+  display_name: "Second Read"
+  short_description: "Fast pre-PR adversarial review from a model on another provider"
+  default_prompt: "Use $second-read to run an independent cross-provider review of this diff for correctness, security, concurrency, and simplicity before pushing."

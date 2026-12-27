@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Read-only machine & repo hygiene scan. Never deletes or modifies anything.
+
+echo "=== Disk headroom ==="
+df -h "$HOME"
+
+echo ""
+echo "=== Common reclaimable directories ==="
+DU_TMP="$(mktemp -d "${TMPDIR:-/tmp}/fstack-hk.XXXXXX")"
+trap 'rm -rf "$DU_TMP"' EXIT
+idx=0
+for p in \
+  "${HOME}/.t3/worktrees" \
+  "${HOME}/.t3/caches" \
+  "${HOME}/.cache/electron" \
+  "${HOME}/Library/Caches/electron" \
+  "${HOME}/Library/pnpm/store" \
+  "${HOME}/.local/share/pnpm/store" \
+  "${HOME}/.npm" \
+  "${HOME}/.gradle/caches" \
+  "${HOME}/Library/Developer/Xcode/DerivedData"
+do
+  if [ -e "$p" ]; then
+    idx=$((idx + 1))
+    ( du -sh "$p" > "${DU_TMP}/${idx}" 2>/dev/null || true ) &
+  fi
+done
+wait
+for f in "${DU_TMP}"/*; do
+  [ -f "$f" ] && cat "$f"
+done
+
+echo ""
+echo "=== /tmp leftover folders (top 15 by size) ==="
+find /tmp/ -maxdepth 1 -mindepth 1 -user "$(id -un)" -type d 2>/dev/null | while IFS= read -r d; do
+  du -sk "$d" 2>/dev/null || true
+done | sort -rn | head -n 15 | awk '{ printf "%7.1f MB  %s\n", $1/1024, $2 }'
+
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo ""
+  echo "=== Git worktrees (current repo) ==="
+  MAIN_REF="origin/main"
+  git rev-parse --verify --quiet "$MAIN_REF" >/dev/null 2>&1 || MAIN_REF="HEAD"
+  git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while IFS= read -r wt; do
+    [ -d "$wt" ] || { echo "  [MISSING] $wt"; continue; }
+    dirty="$(git -C "$wt" status --porcelain 2>/dev/null | head -n 1 || true)"
+    head_sha="$(git -C "$wt" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    branch="$(git -C "$wt" branch --show-current 2>/dev/null || echo 'detached')"
+    merged="unmerged"
+    if git -C "$wt" merge-base --is-ancestor HEAD "$MAIN_REF" 2>/dev/null; then
+      merged="merged"
+    fi
+    state="clean"
+    [ -n "$dirty" ] && state="DIRTY"
+    printf "  %-8s %-8s %-10s (%s)  %s\n" "$state" "$merged" "$head_sha" "${branch:-detached}" "$wt"
+  done
+fi
+
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  echo ""
+  echo "=== Docker disk usage ==="
+  docker system df 2>/dev/null || true
+fi
+
+OFFLOAD_POOL="${HOME}/.agents/skills/offload/scripts/offload-pool"
+if [ -x "$OFFLOAD_POOL" ]; then
+  echo ""
+  echo "=== Remote compute pool (offload) ==="
+  "$OFFLOAD_POOL" status 2>/dev/null || true
+fi

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Spike"
+  short_description: "Time-boxed empirical probe with read-only safety and a GO/NO-GO brief"
+  default_prompt: "Use $spike to answer this technical question empirically with read-only probes, real measurements, and a clear GO/NO-GO brief."
