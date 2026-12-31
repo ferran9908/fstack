@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Loop"
+  short_description: "Review and fix a diff in rounds with Gemini Neon by default"
+  default_prompt: "Use $review-loop to review this diff, fix confirmed bugs, and recheck changes until approved or out of rounds."
